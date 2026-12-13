@@ -21,6 +21,7 @@ import time
 from PySide6.QtCore import QObject, QTimer, Signal
 
 from . import APP_VERSION
+from . import plat
 from .bilibili import DATA_DIR as USER_DIR
 from .config import ROOT
 
@@ -76,10 +77,12 @@ def magnet_links(text):
 
 
 def engine_path():
-    """打包版在 _internal 里；源码运行时在 pan/bin（用 编译网盘引擎.bat 生成）。"""
+    """打包版在 _internal 里；源码运行时在 pan/bin（用 编译网盘引擎.bat 生成）。
+    macOS 上用 go build 编出来的同名文件（没有 .exe）。"""
     if getattr(sys, 'frozen', False):
-        return os.path.join(getattr(sys, '_MEIPASS', os.path.dirname(sys.executable)), 'pan-engine.exe')
-    return os.path.join(ROOT, 'pan', 'bin', 'pan-engine.exe')
+        base = getattr(sys, '_MEIPASS', os.path.dirname(sys.executable))
+        return os.path.join(base, plat.exe('pan-engine'))
+    return os.path.join(ROOT, 'pan', 'bin', plat.exe('pan-engine'))
 
 
 def migrate_pandl_accounts():

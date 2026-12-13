@@ -1,0 +1,25 @@
+# macOS 运行依赖（虚拟环境已经装好，这份留着重建用）
+# 和上游 requirements.txt 的区别：
+#   - 不要 pyinstaller（macOS 上不打包，直接跑源码）
+#   - 多一个 pycryptodomex：登录信息加密用（macOS 没有 DPAPI，改成钥匙串主密钥 + AES-256-GCM）
+# 重建：
+#   uv venv --python 3.13 .venv
+#   uv pip install --python .venv/bin/python -r requirements-macos.txt
+brotli==1.2.1
+certifi==2026.11.20
+cffi==2.1.1
+charset-normalizer==3.5.3
+curl-cffi==0.16.3
+idna==3.22
+mutagen==1.48.1
+pycparser==3.12
+pycryptodomex==3.24.2
+pyside6-essentials==6.12.0
+requests==2.34.2
+segno==1.6.6
+shiboken6==6.12.0
+urllib3==2.8.0
+websockets==17.4
+yt-dlp==2026.12.12
+yt-dlp-ejs==0.9.0
+zxing-cpp==3.2.2

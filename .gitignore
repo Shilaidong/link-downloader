@@ -64,3 +64,6 @@ pan/internal/provider/telegram/builtin/api.txt
 
 # 开发交接记录（本地用，含测试账号/链接说明）
 /开发交接/
+
+# macOS 移植：网盘引擎用 go build 现编，不提交
+/pan/bin/

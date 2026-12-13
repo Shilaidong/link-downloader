@@ -3635,6 +3635,8 @@ class MainWindow(CloudMixin, PanMixin, TgMixin, SniffMixin, QMainWindow):
         self._notify_submitted(res)
 
     def _apply_hotkey(self, silent=False):
+        if sys.platform != 'win32':
+            return                  # macOS 移植版没有全局热键（要辅助功能权限，先不做）
         seq = (self.settings.hotkey or '').strip()
         if not seq:
             self.hotkey.unregister()

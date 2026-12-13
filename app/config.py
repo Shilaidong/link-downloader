@@ -14,7 +14,10 @@ def app_root():
 
 def data_root():
     """用户数据目录 %APPDATA%\\VideoDownloader：设置、下载历史、未完成的任务、网站登录信息、头像、日志、内核更新。
-    装在 Program Files 里也能写；卸载 / 升级软件不会丢。B站登录和网盘账号本来就在这里。"""
+    装在 Program Files 里也能写；卸载 / 升级软件不会丢。B站登录和网盘账号本来就在这里。
+    macOS 上用系统惯例的位置（~/Library/Application Support/VideoDownloader）。"""
+    if sys.platform == 'darwin':
+        return os.path.join(os.path.expanduser('~'), 'Library', 'Application Support', 'VideoDownloader')
     return os.path.join(os.environ.get('APPDATA') or os.path.expanduser('~'), 'VideoDownloader')
 
 
@@ -235,7 +238,20 @@ class Settings:
 
 
 def ffmpeg_dir():
+    """自带 ffmpeg 的文件夹（程序目录下的 ffmpeg/）；macOS 上也可以直接用系统里装的（brew 装的就是这种）。"""
     for d in (os.path.join(ROOT, 'ffmpeg'), os.path.join(getattr(sys, '_MEIPASS', ROOT), 'ffmpeg')):
-        if os.path.isfile(os.path.join(d, 'ffmpeg.exe')):
+        if os.path.isfile(os.path.join(d, 'ffmpeg.exe')) or os.path.isfile(os.path.join(d, 'ffmpeg')):
             return d
+    found = shutil.which('ffmpeg')
+    if found:
+        return os.path.dirname(found)
     return None
+
+
+def ffmpeg_bin(name='ffmpeg'):
+    """ffmpeg / ffprobe 的完整路径（Windows 带 .exe；找不到返回空串）。"""
+    d = ffmpeg_dir()
+    if not d:
+        return ''
+    p = os.path.join(d, name + ('.exe' if sys.platform == 'win32' else ''))
+    return p if os.path.isfile(p) else ''

@@ -15,9 +15,11 @@
 import json
 import os
 import subprocess
+import sys
 import threading
 import time
 
+from . import plat
 from .config import DATA
 
 PROFILE_DIR = os.path.join(DATA, 'browser')
@@ -26,6 +28,12 @@ _OWNER = 'vd_browser.txt'           # 配置目录里记着它是哪个浏览器
 _KNOWN = (('Edge', 'msedge.exe', r'Microsoft\Edge\Application\msedge.exe'),
           ('Chrome', 'chrome.exe', r'Google\Chrome\Application\chrome.exe'),
           ('Brave', 'brave.exe', r'BraveSoftware\Brave-Browser\Application\brave.exe'))
+# macOS：装在各处的东西都在 /Applications/*.app/Contents/MacOS/ 下面（顺手也看 ~/Applications）
+_MAC_EXE = {
+    'Edge': ('Microsoft Edge.app/Contents/MacOS/Microsoft Edge',),
+    'Chrome': ('Google Chrome.app/Contents/MacOS/Google Chrome',),
+    'Brave': ('Brave Browser.app/Contents/MacOS/Brave Browser',),
+}
 NAMES = tuple(k[0] for k in _KNOWN)
 NOT_FOUND = '没有找到 Edge、Chrome 或 Brave 浏览器'
 
@@ -62,6 +70,17 @@ def prefer(name):
 
 def installed():
     """电脑上装了哪些：[(名字, 路径)]，优先的在前面。"""
+    if sys.platform == 'darwin':
+        out = []
+        for name, rels in _MAC_EXE.items():
+            for rel in rels:
+                path = next((p for p in (os.path.join(r, rel) for r in
+                                         ('/Applications', os.path.expanduser('~/Applications')))
+                             if os.path.isfile(p)), None)
+                if path:
+                    out.append((name, path))
+                    break
+        return out
     env = os.environ.get
     roots = [env('ProgramFiles(x86)'), env('ProgramFiles'), env('LOCALAPPDATA')]
     out = []
@@ -84,6 +103,8 @@ def find_browser(name=''):
 
 
 def available():
+    if sys.platform == 'darwin':
+        return bool(find_browser()[0])
     return os.name == 'nt' and bool(find_browser()[0])
 
 
@@ -235,7 +256,8 @@ class Browser:
         args += [*extra, url]
         # 这个进程在软件的 Job 里：软件退出（包括崩溃）时它跟着结束，不会留下开着调试端口的浏览器
         self.proc = subprocess.Popen(args, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                                     stderr=subprocess.DEVNULL, creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
+                                     stderr=subprocess.DEVNULL, creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0),
+                                     **plat.popen_kwargs())
         try:
             self.cdp = Cdp(self._wait_ws())
         except Exception:
@@ -298,9 +320,8 @@ class Browser:
         except AttributeError:
             pass
         if self.proc.poll() is None:
-            # 浏览器是多进程的：连它启动的子进程一起结束
-            subprocess.run(['taskkill', '/F', '/T', '/PID', str(self.proc.pid)], capture_output=True,
-                           creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
+            # 浏览器是多进程的：连它启动的子进程一起结束（macOS 上是整个进程组）
+            plat.terminate_tree(self.proc.pid, force=True)
         try:
             os.remove(self._port_file)
         except OSError:
@@ -318,6 +339,20 @@ _NO_WINDOW = getattr(subprocess, 'CREATE_NO_WINDOW', 0)
 def profile_processes():
     """用我们的配置目录（profile_dir，几个浏览器的开头都一样）运行着的浏览器进程：[(进程号, 是不是主进程)]。
     后台打开网页用的（webpage.py，browser-page-…）不算：它没有窗口，自己会关。"""
+    if sys.platform == 'darwin':
+        try:
+            out = subprocess.run(['ps', '-axo', 'pid=,command='], capture_output=True, text=True, timeout=20).stdout
+        except (OSError, subprocess.SubprocessError):
+            return []
+        rows = []
+        for line in out.splitlines():
+            line = line.strip()
+            if not line or PROFILE_DIR not in line or f'{PROFILE_DIR}-page-' in line:
+                continue
+            pid, _, cmd = line.partition(' ')
+            if pid.isdigit():
+                rows.append((int(pid), '--type=' not in cmd))
+        return rows
     needle = PROFILE_DIR.replace("'", "''")
     names = ' OR '.join(f"Name='{k[1]}'" for k in _KNOWN)
     ps = (f"Get-CimInstance Win32_Process -Filter \"{names}\" | "
@@ -347,7 +382,8 @@ def open_plain(url, name=''):
         close_plain()
     subprocess.Popen([exe, f'--user-data-dir={_make_profile(name)}', '--no-first-run', '--no-default-browser-check',
                       '--disable-background-mode', url],
-                     stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                     stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                     **plat.popen_kwargs())
 
 
 def plain_open():
@@ -360,13 +396,13 @@ def close_plain(timeout=10):
     procs = profile_processes()
     for pid, main in procs:
         if main:
-            subprocess.run(['taskkill', '/PID', str(pid)], capture_output=True, creationflags=_NO_WINDOW)
+            plat.terminate(pid)
     t0 = time.monotonic()
     while procs and time.monotonic() - t0 < timeout:
         time.sleep(0.5)
         procs = profile_processes()
     for pid, _main in procs:
-        subprocess.run(['taskkill', '/F', '/T', '/PID', str(pid)], capture_output=True, creationflags=_NO_WINDOW)
+        plat.terminate_tree(pid, force=True)
     if procs:
         time.sleep(1)
 

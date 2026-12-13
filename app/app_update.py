@@ -22,6 +22,7 @@ import hashlib
 import json
 import os
 import re
+import sys
 import time
 import urllib.request
 
@@ -140,7 +141,10 @@ def _opener(proxy=''):
 
 
 def check(platform, current=APP_VERSION, timeout=10, proxy=''):
-    """联网检查。有新版返回 dict（见 parse_release），没有返回 None；网络错误会抛异常，调用方自己决定要不要提示。"""
+    """联网检查。有新版返回 dict（见 parse_release），没有返回 None；网络错误会抛异常，调用方自己决定要不要提示。
+    macOS 移植版：官方发布页只有 Windows / 安卓包，没有对应的安装包可下，直接当作没有新版。"""
+    if sys.platform == 'darwin':
+        return None
     req = urllib.request.Request(_API, headers={'User-Agent': 'LinkDownloader-update-check',
                                                 'Accept': 'application/vnd.github+json'})
     with _opener(proxy).open(req, timeout=timeout) as r:

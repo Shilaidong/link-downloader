@@ -28,8 +28,18 @@ def default_name():
 class SingleInstance:
     def __init__(self, name=None):
         name = name or default_name()
-        self._mutex = self._event = None
+        self._mutex = self._event = self._lock = None
         self.primary = True
+        if sys.platform == 'darwin':
+            # macOS：同一份数据用文件锁只允许开一个（进程退出时系统自动释放）
+            import fcntl
+            import tempfile
+            try:
+                self._lock = open(os.path.join(tempfile.gettempdir(), name + '.lock'), 'a+')
+                fcntl.flock(self._lock.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except OSError:
+                self.primary = False
+            return
         if sys.platform != 'win32':
             return
         self._kernel = ctypes.WinDLL('kernel32', use_last_error=True)
@@ -67,6 +77,12 @@ class SingleInstance:
         return bool(self._event and self._kernel.WaitForSingleObject(self._event, 0) == 0)
 
     def close(self):
+        if self._lock is not None:
+            try:
+                self._lock.close()
+            except OSError:
+                pass
+            self._lock = None
         if self._mutex:
             if self.primary:
                 self._kernel.ReleaseMutex(self._mutex)

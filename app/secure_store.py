@@ -9,6 +9,7 @@ import ctypes
 import http.cookiejar
 import json
 import os
+import sys
 import threading
 
 MAGIC = b'VDS1'             # 加密的
@@ -19,7 +20,7 @@ _lock = threading.Lock()
 
 
 def set_backend(protect_fn, unprotect_fn):
-    """安卓：换成 Keystore 的加解密。"""
+    """安卓：换成 Keystore 的加解密；macOS：换成钥匙串里的主密钥 + AES-GCM（见文件末尾）。"""
     global _backend
     _backend = (protect_fn, unprotect_fn)
 
@@ -46,8 +47,8 @@ def dpapi(data, protect):
 
 
 def available():
-    """这台设备能不能真的加密（安卓装了 Keystore 后端，或者是 Windows）"""
-    return bool(_backend) or os.name == 'nt'
+    """这台设备能不能真的加密（安卓装了 Keystore 后端、Windows 有 DPAPI、macOS 有钥匙串）"""
+    return bool(_backend) or os.name == 'nt' or sys.platform == 'darwin'
 
 
 def protect(data):
@@ -55,6 +56,10 @@ def protect(data):
         return MAGIC + _backend[0](data)
     if os.name == 'nt':
         return MAGIC + dpapi(data, True)
+    if sys.platform == 'darwin':
+        body = _mac_protect(data)
+        if body is not None:
+            return MAGIC + body
     return MAGIC_PLAIN + data
 
 
@@ -68,6 +73,8 @@ def unprotect(blob):
         return _backend[1](body)
     if os.name == 'nt':
         return dpapi(body, False)
+    if sys.platform == 'darwin':
+        return _mac_unprotect(body)
     raise OSError('这台设备解不开这个文件')
 
 
@@ -208,3 +215,61 @@ def import_plain_cookies(txt_path, bin_path):
     except OSError:
         pass
     return len(cookies)
+
+
+# ---------------------------------------------------------------- macOS 钥匙串（替代 DPAPI）
+# 主密钥 32 字节随机数，存在登录钥匙串里（只有当前用户在解锁状态下能取到）；
+# 每个值用 AES-256-GCM 单独加密（随机 nonce + 认证标签），文件格式还是 MAGIC + 密文。
+_KEYCHAIN_SERVICE = 'VideoDownloader'
+_KEYCHAIN_ACCOUNT = 'secure-store-key'
+_mac_key = None
+
+
+def _keychain_key():
+    """取（第一次用时生成）主密钥；钥匙串不可用返回 None。"""
+    global _mac_key
+    if _mac_key:
+        return _mac_key
+    import base64
+    import secrets
+    import subprocess
+    try:
+        r = subprocess.run(['security', 'find-generic-password', '-s', _KEYCHAIN_SERVICE,
+                            '-a', _KEYCHAIN_ACCOUNT, '-w'], capture_output=True, text=True, timeout=15)
+        if r.returncode == 0 and r.stdout.strip():
+            _mac_key = base64.b64decode(r.stdout.strip())
+            return _mac_key
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return None
+    key = secrets.token_bytes(32)
+    try:
+        r = subprocess.run(['security', 'add-generic-password', '-s', _KEYCHAIN_SERVICE, '-a', _KEYCHAIN_ACCOUNT,
+                            '-w', base64.b64encode(key).decode(), '-U'], capture_output=True, text=True, timeout=15)
+        if r.returncode != 0:
+            return None
+    except (OSError, subprocess.SubprocessError):
+        return None
+    _mac_key = key
+    return key
+
+
+def _mac_protect(data):
+    """钥匙串加密：失败（没有钥匙串、没装 AES 库）返回 None，调用方退回明文标记。"""
+    try:
+        from Cryptodome.Cipher import AES
+    except ImportError:
+        return None
+    key = _keychain_key()
+    if not key:
+        return None
+    nonce = os.urandom(12)
+    ct, tag = AES.new(key, AES.MODE_GCM, nonce=nonce).encrypt_and_digest(data)
+    return nonce + tag + ct
+
+
+def _mac_unprotect(body):
+    from Cryptodome.Cipher import AES
+    key = _keychain_key()
+    if not key:
+        raise OSError('取不到钥匙串里的密钥')
+    return AES.new(key, AES.MODE_GCM, nonce=body[:12]).decrypt_and_verify(body[28:], body[12:28])
